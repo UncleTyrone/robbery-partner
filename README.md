@@ -49,7 +49,7 @@ The script is a single file. It does not need `scripts\lib`.
 | `F8` | Pause or resume robbery help |
 | `F7` | Show or hide the HUD |
 
-Settings are in the Robbery Partner overlay window. They are stored in `vise.storage` and kept across a reload.
+Press Insert, open Extensions & Custom Menus, and choose Robbery Partner. The same settings are in the Robbery Partner overlay window on the right side of the screen. They are stored in `vise.storage` and kept across a reload.
 
 ## Settings
 
@@ -72,7 +72,8 @@ Settings are in the Robbery Partner overlay window. They are stored in `vise.sto
 | `stow_range` | `4.5` | Distance to the vehicle for stow and trunk work, in meters |
 | `job_timeout` | `12` | Maximum length of one partner job, in seconds |
 | `loot_task_mode` | `0` | Robbery loot task mode, `0` to `2` |
-| `hud_x` | `24` | HUD left position |
+| `hud_follow_right` | `true` | Keep the HUD on the top right |
+| `hud_x` | right side | HUD left position after the HUD is moved |
 | `hud_y` | `24` | HUD top position |
 
 ## Development

@@ -23,18 +23,15 @@ local BOOT_DOOR = 5
 local PAUSE_KEY = "F8"
 local HUD_KEY = "F7"
 local SCAN_IDLE = 0.35
+local HUD_W = 348
+local HUD_H = 58
+local HUD_MARGIN = 24
+local MENU_W = 420
+local MENU_H = 560
+local MENU_ID = "robbery_partner"
 
 -- GET_CURRENT_PED_WEAPON accepts attach points in mask 0x60F.
 local CURRENT_ATTACH_POINTS = { 0, 1, 2, 3, 9, 10 }
-
--- Slot keys from the 1.0.2.1 inventory notes. Their wheel mapping is not documented.
-local SLOT_KEYS = {
-	0xA1212100, -- SLOTID_NONE
-	0xC4DE1C03, -- SLOTID_TOOL
-	0x7A78C04D,
-	0x1D2757A5,
-	0x2AE8F328,
-}
 
 -- SET_CURRENT_PED_WEAPON last argument: 0 and 4 both skip the implementation's
 -- `== 1` branch. 4 is the SDK and trainer value.
@@ -310,6 +307,12 @@ local scanned_once = false
 local overlay_logged = false
 local icons_ready = false
 local icon_canvases: { [string]: number } = {}
+local hud_follow_right = true
+local menu_dirty = true
+local menu_last_raw: string? = nil
+local menu_session: string? = nil
+local menu_seq = 0
+local menu_logged = false
 
 type Config = {
 	enabled: boolean,
@@ -405,8 +408,19 @@ local function load_config()
 	cfg.hostile_range = load_number("hostile_range", 12.0, 4.0, 30.0)
 	cfg.stow_range = load_number("stow_range", 4.5, 2.0, 12.0)
 	cfg.job_timeout = load_number("job_timeout", 12.0, 4.0, 30.0)
-	cfg.hud_x = load_number("hud_x", 24.0, 0.0, 1600.0)
-	cfg.hud_y = load_number("hud_y", 24.0, 0.0, 900.0)
+	cfg.hud_x = load_number("hud_x", 24.0, 0.0, 4000.0)
+	cfg.hud_y = load_number("hud_y", 24.0, 0.0, 2400.0)
+	local saved_follow = vise.storage.get("hud_follow_right")
+	local saved_x = vise.storage.get("hud_x")
+	local saved_y = vise.storage.get("hud_y")
+	if type(saved_follow) == "boolean" then
+		hud_follow_right = saved_follow
+	elseif type(saved_x) == "number" and (saved_x ~= 24 or (type(saved_y) == "number" and saved_y ~= 24)) then
+		hud_follow_right = false
+	else
+		-- The old default sat on the left, under the Rebar FPS card.
+		hud_follow_right = true
+	end
 	apply_ranges()
 end
 
@@ -429,6 +443,8 @@ local function save_config()
 	vise.storage.set("job_timeout", cfg.job_timeout)
 	vise.storage.set("hud_x", cfg.hud_x)
 	vise.storage.set("hud_y", cfg.hud_y)
+	vise.storage.set("hud_follow_right", hud_follow_right)
+	menu_dirty = true
 	apply_ranges()
 end
 
@@ -451,6 +467,7 @@ local function reset_config()
 	cfg.job_timeout = 12.0
 	cfg.hud_x = 24
 	cfg.hud_y = 24
+	hud_follow_right = true
 	save_config()
 end
 
@@ -559,13 +576,8 @@ local function current_at(ped: any, attach: number): number?
 	return nil
 end
 
-local function slot_weapon(ped: any, slot: number): number?
-	local ok, hash = native("WEAPON::GET_PED_WEAPONTYPE_IN_SLOT", "h,u64->u32", ped, slot)
-	if ok and type(hash) == "number" then
-		return hash
-	end
-	return nil
-end
+-- GET_PED_WEAPONTYPE_IN_SLOT reads the slot key as a pointer on 1.0.2.1.
+-- Passing the hash faults, so the weapon log does not call it.
 
 local function closest_of(hash: string, x: number, y: number, z: number, skip: any, range: number?): any
 	local ok, handle = native(
@@ -761,11 +773,6 @@ local function log_weapon_read(player: any, partner: any, weapon: number)
 		local hash = current_at(player, attach)
 		table.insert(attach_bits, string.format("%d=%s", attach, hash and string.format("0x%X", hash) or "none"))
 	end
-	local slot_bits = {}
-	for _, slot in SLOT_KEYS do
-		local hash = slot_weapon(player, slot)
-		table.insert(slot_bits, string.format("0x%X=%s", slot, hash and string.format("0x%X", hash) or "none"))
-	end
 	local owned = {}
 	local group = weapon_group(weapon)
 	for _, entry in WEAPONS do
@@ -781,8 +788,6 @@ local function log_weapon_read(player: any, partner: any, weapon: number)
 			.. string.format("%X", weapon)
 			.. " attach["
 			.. table.concat(attach_bits, ",")
-			.. "] slots["
-			.. table.concat(slot_bits, ",")
 			.. "] partner_owned["
 			.. table.concat(owned, ",")
 			.. "]"
@@ -2076,6 +2081,218 @@ vise.on_unload(function(_reason)
 	state = "idle"
 end)
 
+local function viewport_size(): (number, number)
+	local w, h = vise.ui.viewport_size()
+	if type(w) ~= "number" or type(h) ~= "number" then
+		return 0, 0
+	end
+	return w, h
+end
+
+local function hud_origin(): (number, number)
+	if hud_follow_right then
+		local vw, _vh = viewport_size()
+		if vw >= HUD_W + HUD_MARGIN * 2 then
+			return vw - HUD_W - HUD_MARGIN, HUD_MARGIN
+		end
+	end
+	return cfg.hud_x, cfg.hud_y
+end
+
+local function menu_window_origin(): (number, number)
+	local vw, vh = viewport_size()
+	local x = 48
+	local y = HUD_MARGIN + HUD_H + 16
+	if vw >= MENU_W + 48 then
+		x = vw - MENU_W - HUD_MARGIN
+	end
+	if vh > 0 and y + MENU_H > vh - 16 then
+		y = 24
+	end
+	return x, y
+end
+
+local function next_choice(value: number, choices: { number }): number
+	for _, choice in choices do
+		if choice > value + 0.05 then
+			return choice
+		end
+	end
+	return choices[1]
+end
+
+local function menu_toggle(id: string, label: string, description: string, value: boolean): string
+	return string.format(
+		'{"id":"%s","label":"%s","description":"%s","type":"toggle","value":%s}',
+		id,
+		label,
+		description,
+		if value then "true" else "false"
+	)
+end
+
+local function menu_action(id: string, label: string, description: string): string
+	return string.format(
+		'{"id":"%s","label":"%s","description":"%s","type":"action"}',
+		id,
+		label,
+		description
+	)
+end
+
+local function menu_json(): string
+	local mode = loot_mode()
+	local items = {
+		menu_toggle("enabled", "Help with robberies", "Master switch for robbery help.", cfg.enabled),
+		menu_toggle("show_hud", "Show HUD", "Status card on the right side of the screen.", cfg.show_hud),
+		menu_toggle("mirror_weapons", "Mirror weapon wheel", "Match the player's weapon wheel at the trunk.", cfg.mirror_weapons),
+		menu_toggle("loose_cash", "Loose cash", "Pick up loose cash.", cfg.loose_cash),
+		menu_toggle("loose_drugs", "Loose drugs", "Pick up loose drugs.", cfg.loose_drugs),
+		menu_toggle("loose_bags", "Loose carry bags", "Pick up loose carry bags.", cfg.loose_bags),
+		menu_toggle("loot_help", "Store loot", "Registers, cases, jewelry, gun cases, and vans.", cfg.loot_help),
+		menu_toggle("security_help", "CCTV, alarms, and safes", "Security help after a camera, alarm, or safe start.", cfg.security_help),
+		menu_toggle("stow_help", "Stow bags", "Stow bags after the player stores a bag.", cfg.stow_help),
+		menu_toggle("vault_help", "Vault sticky help", "Vault help when vault-sticky-bombs is loaded.", cfg.vault_help),
+		menu_action("cycle_search", string.format("Search range: %.0f m", cfg.search_range), "Cycle the catalog search range."),
+		menu_action("cycle_loose", string.format("Loose pickup range: %.0f m", cfg.loose_range), "Cycle the loose pickup range."),
+		menu_action("cycle_vault", string.format("Vault range: %.0f m", cfg.vault_range), "Cycle the vault search range."),
+		menu_action("cycle_hostile", string.format("Hostile range: %.0f m", cfg.hostile_range), "Cycle the nearby hostile range."),
+		menu_action("cycle_stow", string.format("Stow range: %.1f m", cfg.stow_range), "Cycle the vehicle stow range."),
+		menu_action("cycle_timeout", string.format("Job timeout: %.0f s", cfg.job_timeout), "Cycle the partner job timeout."),
+		menu_action("cycle_mode", "Loot task mode: " .. tostring(mode), "Cycle robbery loot task mode, 0 to 2."),
+		menu_action("hud_right", "Place HUD on the right", "Move the status card to the top right."),
+		menu_action("reset", "Reset settings", "Restore the default robbery partner settings."),
+	}
+	return '{"menus":[{"id":"'
+		.. MENU_ID
+		.. '","title":"Robbery Partner","description":"Robbery help, loose pickups, and the status card.","items":['
+		.. table.concat(items, ",")
+		.. "]}]}"
+end
+
+local function sync_menu()
+	if not menu_dirty then
+		return
+	end
+	if vise.menu == nil or vise.menu.sync == nil then
+		return
+	end
+	local ok = vise.menu.sync(menu_json())
+	if ok then
+		menu_dirty = false
+		if not menu_logged then
+			menu_logged = true
+			vise.log("Robbery Partner: settings menu registered")
+		end
+	end
+end
+
+local function menu_field(raw: string, key: string): string?
+	return string.match(raw, '"' .. key .. '"%s*:%s*"([^"]*)"')
+end
+
+local function apply_menu_command(raw: string)
+	if menu_field(raw, "menu_id") ~= MENU_ID then
+		return
+	end
+	local session = menu_field(raw, "session")
+	local seq_text = string.match(raw, '"seq"%s*:%s*(%d+)')
+	local seq = if seq_text ~= nil then tonumber(seq_text) else nil
+	if session ~= nil and seq ~= nil and session == menu_session and seq <= menu_seq then
+		return
+	end
+	if session ~= nil then
+		menu_session = session
+	end
+	if seq ~= nil then
+		menu_seq = seq
+	end
+	local item_id = menu_field(raw, "item_id")
+	local cmd_type = menu_field(raw, "type")
+	if item_id == nil or cmd_type == nil then
+		return
+	end
+	if cmd_type == "toggle" then
+		local value_text = string.match(raw, '"value"%s*:%s*(true|false)')
+		if value_text == nil then
+			return
+		end
+		local value = value_text == "true"
+		if item_id == "enabled" then
+			cfg.enabled = value
+		elseif item_id == "show_hud" then
+			cfg.show_hud = value
+		elseif item_id == "mirror_weapons" then
+			cfg.mirror_weapons = value
+		elseif item_id == "loose_cash" then
+			cfg.loose_cash = value
+		elseif item_id == "loose_drugs" then
+			cfg.loose_drugs = value
+		elseif item_id == "loose_bags" then
+			cfg.loose_bags = value
+		elseif item_id == "loot_help" then
+			cfg.loot_help = value
+		elseif item_id == "security_help" then
+			cfg.security_help = value
+		elseif item_id == "stow_help" then
+			cfg.stow_help = value
+		elseif item_id == "vault_help" then
+			cfg.vault_help = value
+		else
+			return
+		end
+		save_config()
+		return
+	end
+	if cmd_type ~= "action" then
+		return
+	end
+	if item_id == "cycle_search" then
+		cfg.search_range = next_choice(cfg.search_range, { 12, 18, 24, 32, 40 })
+	elseif item_id == "cycle_loose" then
+		cfg.loose_range = next_choice(cfg.loose_range, { 4, 8, 12, 16, 20 })
+	elseif item_id == "cycle_vault" then
+		cfg.vault_range = next_choice(cfg.vault_range, { 8, 12, 18, 24, 30 })
+	elseif item_id == "cycle_hostile" then
+		cfg.hostile_range = next_choice(cfg.hostile_range, { 8, 12, 18, 24, 30 })
+	elseif item_id == "cycle_stow" then
+		cfg.stow_range = next_choice(cfg.stow_range, { 3, 4.5, 6, 9, 12 })
+	elseif item_id == "cycle_timeout" then
+		cfg.job_timeout = next_choice(cfg.job_timeout, { 8, 12, 18, 24, 30 })
+	elseif item_id == "cycle_mode" then
+		vise.storage.set("loot_task_mode", (loot_mode() + 1) % 3)
+		menu_dirty = true
+		return
+	elseif item_id == "hud_right" then
+		hud_follow_right = true
+	elseif item_id == "reset" then
+		reset_config()
+		return
+	else
+		return
+	end
+	save_config()
+end
+
+local function poll_menu()
+	if vise.menu == nil or vise.menu.poll_cmd == nil then
+		return
+	end
+	local raw = vise.menu.poll_cmd()
+	if type(raw) ~= "string" or raw == "" or raw == menu_last_raw then
+		return
+	end
+	menu_last_raw = raw
+	apply_menu_command(raw)
+end
+
+if vise.menu ~= nil and vise.menu.poll_cmd ~= nil then
+	local previous = vise.menu.poll_cmd()
+	if type(previous) == "string" then
+		menu_last_raw = previous
+	end
+end
+
 vise.on_tick(function(dt: number)
 	if not logged_first_tick then
 		logged_first_tick = true
@@ -2091,14 +2308,19 @@ vise.on_tick(function(dt: number)
 		end
 	end
 
+	poll_menu()
+	sync_menu()
+
 	if vise.input.just_pressed(PAUSE_KEY) then
 		cfg.enabled = not cfg.enabled
 		vise.storage.set("enabled", cfg.enabled)
+		menu_dirty = true
 		vise.log(if cfg.enabled then "Robbery Partner: resumed" else "Robbery Partner: paused")
 	end
 	if vise.input.just_pressed(HUD_KEY) then
 		cfg.show_hud = not cfg.show_hud
 		vise.storage.set("show_hud", cfg.show_hud)
+		menu_dirty = true
 	end
 
 	if not vise.native.available() then
@@ -2201,6 +2423,7 @@ vise.on_tick(function(dt: number)
 end)
 
 vise.ui.on_menu(function()
+	local menu_x, menu_y = menu_window_origin()
 	vise.ui.window("Robbery Partner", function()
 		vise.ui.text("State: " .. hud_state)
 		vise.ui.text(hud_detail)
@@ -2254,22 +2477,29 @@ vise.ui.on_menu(function()
 		end
 
 		vise.ui.separator()
-		local hud_x, hud_x_changed = vise.ui.slider_int("HUD X", math.floor(cfg.hud_x + 0.5), 0, 1600)
-		local hud_y, hud_y_changed = vise.ui.slider_int("HUD Y", math.floor(cfg.hud_y + 0.5), 0, 900)
+		local shown_x, shown_y = hud_origin()
+		local hud_x, hud_x_changed = vise.ui.slider_int("HUD X", math.floor(shown_x + 0.5), 0, 4000)
+		local hud_y, hud_y_changed = vise.ui.slider_int("HUD Y", math.floor(shown_y + 0.5), 0, 2400)
 		if hud_x_changed or hud_y_changed then
 			cfg.hud_x = hud_x
 			cfg.hud_y = hud_y
+			hud_follow_right = false
+			save_config()
+		end
+		if vise.ui.button("Place HUD on the right") then
+			hud_follow_right = true
 			save_config()
 		end
 		if vise.ui.button("Reset settings") then
 			reset_config()
 		end
+		vise.ui.text("Insert opens VISE. Robbery Partner is under Extensions.")
 		vise.ui.text("F8 pauses. F7 hides the HUD. Combat still cancels help.")
 	end, {
-		x = 48,
-		y = 48,
-		w = 420,
-		h = 560,
+		x = menu_x,
+		y = menu_y,
+		w = MENU_W,
+		h = MENU_H,
 		bg = { 0.08, 0.06, 0.14, 0.92 },
 	})
 end)
@@ -2278,13 +2508,12 @@ vise.ui.on_hud(function()
 	if not cfg.show_hud then
 		return
 	end
-	local x = cfg.hud_x
-	local y = cfg.hud_y
-	local drew_gradient = vise.ui.draw_rect_gradient(x, y, 348, 58, 0.10, 0.06, 0.16, 0.92, 0.18, 0.08, 0.22, 0.78, 0)
+	local x, y = hud_origin()
+	local drew_gradient = vise.ui.draw_rect_gradient(x, y, HUD_W, HUD_H, 0.10, 0.06, 0.16, 0.92, 0.18, 0.08, 0.22, 0.78, 0)
 	if not drew_gradient then
-		vise.ui.draw_rect(x, y, 348, 58, 0.08, 0.06, 0.14, 0.88, 8.0)
+		vise.ui.draw_rect(x, y, HUD_W, HUD_H, 0.08, 0.06, 0.14, 0.88, 8.0)
 	end
-	vise.ui.draw_rect_outline(x, y, 348, 58, 0.98, 0.62, 0.86, 0.55, 8.0, 1.5)
+	vise.ui.draw_rect_outline(x, y, HUD_W, HUD_H, 0.98, 0.62, 0.86, 0.55, 8.0, 1.5)
 	local icon = icon_canvases[hud_icon]
 	if icon ~= nil then
 		vise.ui.canvas_draw(icon, x + 10, y + 13, 32, 32)
