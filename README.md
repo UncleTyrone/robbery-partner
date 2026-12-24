@@ -1,110 +1,88 @@
-![Robbery Partner: a Vice City sunset behind the mod title](media/banner.jpg)
+![Robbery Partner](media/banner.jpg)
 
-# Robbery Partner (VISE script)
+# Robbery Partner
 
-**Script:** `robbery_partner.luau` (see [Install](#install))
+A VISE Luau script for GTA VI `1.0.2.1`. Jason or Lucia help with a robbery after the player starts it, pick up loose cash, drugs, and carry bags, stow bags at the vehicle, and match the player's weapon wheel from the trunk.
 
-Jason or Lucia already copy stealth and melee. This VISE Luau mod for GTA VI `1.0.2.1` adds robbery work after the player starts it, and it mirrors the weapon the player has drawn.
+Vault bomb help runs only when [vault-sticky-bombs](https://github.com/YeokiNoewChi/vault-sticky-bombs) is loaded.
 
-The partner is `PLAYER::_GET_PARTNER_PED` (`0xDA47D31E9BE29968`). Lucia inventory id `0xC0000002`, Jason `0xC0000003`.
+## Behavior
 
-> **Status: early.** Offline checks pass. A live store robbery, jewelry smash, drug pickup, and weapon change still need a look in game.
+The partner works on one job at a time. Seeing loot is not enough to start store or security work. Loose cash, loose drugs, and loose carry bags are picked up by proximity. The item the player is using stays with the player. Combat, shooting, melee, a recent hit, or a nearby hostile cancels the partner's current help and leaves defense to the game.
 
-## What it does
+| Player action | Partner action |
+| --- | --- |
+| Loose cash, drugs, or a carry bag is within 8 m | Picks up a different one |
+| Starts cash, a register, a case, jewelry, drugs, or a gun case | Does the other store work, including both cash and drugs |
+| A van and its cash or drugs are in range | Opens a closed rear door, then takes the cash or drugs |
+| Wipes CCTV, clears an alarm, or starts a safe | Does the other cameras, alarms, and safes, plus the store work |
+| Stores a bag at the last vehicle | Stows each bag they are carrying |
+| Changes the weapon wheel | Walks to the trunk and matches that wheel with weapons already available |
+| Is at a vault with vault-sticky-bombs loaded | Helps with the vault work in range, and adds one sticky they already carry after the player spends one |
 
-The partner waits until the player starts the robbery, then takes a different item of that kind. The item nearest the player stays with the player. One job runs at a time.
+Store work is the lower tier. CCTV, alarms, and safes are one higher tier. A store start stays in the store tier. A camera, alarm, or safe start opens security and the store. Vault help stays off until the vault mod is detected. A vault door by itself does not enable it.
 
-| Player action | Partner does |
-|---|---|
-| Takes a store cash bundle within 3.5 m | Goes to a different cash bundle |
-| Damages or empties a jewelry case, till, or drug bag | Goes to a different item of that kind |
-| Draws a weapon | Draws the same weapon, or the closest one they already own |
-| Holsters, and nobody is fighting | Holsters |
-
-Defense stays in charge. Shooting, combat, melee, a recent hit, or a hostile near the player or partner cancels this mod's task with `TASK::_CLEAR_SPECIFIC_PED_TASK`.
-
-## What it leaves alone
-
-- Door watch, stealth, driving, and the game's own combat.
-- Safes, lockboxes, alarms, CCTV, and cameras.
-- Gun-store cases and displays, until a live gun-store robbery shows the player looting those models.
-- Jewelry pieces, which are case contents.
-- Pawn-shop displays. The catalog has clerk models and map labels, and no pawn prop names.
-- Bags. Each protagonist carries two stash bags. No confirmed native reads whether the partner's bags are full, so this version leaves bag passing alone.
-- Weapon grants. The partner uses only weapons they already own.
+The partner does not grant weapons or sticky bombs.
 
 ## Requirements
 
-- A runner VISE supports, such as **VODKA**, **LarpCity** or **CNF-Larp**.
-- **[VISE](https://github.com/letilav0/VISE/releases/latest)**, with `vise-luau` installed beside the runner.
-- Game build 1.0.2.1.
-- `enable_luau_watch = true` in `vise.ini`.
+- A runner VISE supports, such as VODKA, LarpCity, or CNF-Larp
+- [VISE](https://github.com/letilav0/VISE/releases/latest), with `vise-luau` installed
+- Game build 1.0.2.1
+- `enable_luau_watch = true` in `vise.ini`
+- `enable_overlay = true` in `vise.ini` for the HUD and settings window
+- vault-sticky-bombs, loaded as `vault_sticky.luau`, for vault help only
 
 ## Install
 
-1. Copy `robbery_partner.luau` into VISE's `scripts\` folder, next to your runner. That folder is `scripts_dir` in `vise.ini`, and the default is `scripts`.
-2. Set `enable_luau_watch = true` in `vise.ini`.
-3. Start the game. Saving the script hot-reloads it.
+1. Copy `robbery_partner.luau` into VISE's scripts folder. The folder is `scripts_dir` in `vise.ini`, and the default is `scripts`.
+2. Set `enable_luau_watch = true`.
+3. Set `enable_overlay = true` if the HUD or settings window is wanted.
+4. Start the game.
 
-This folder is the mod project. The script is a single file and does not need `scripts\lib`.
+The script is a single file. It does not need `scripts\lib`.
 
-## Loadout
+## Controls
 
-Carry is 2 sidearms, 2 longarms, plus melee, explosives, and equipment.
-
-When the player changes weapon, the script logs the selected hash, the current-weapon attach points in mask `0x60F`, the five known slot-key reads, and the partner's owned weapons in the same group. Slot keys `SLOTID_NONE` `0xA1212100`, `SLOTID_TOOL` `0xC4DE1C03`, `0x7A78C04D`, `0x1D2757A5`, and `0x2AE8F328` are read with `WEAPON::GET_PED_WEAPONTYPE_IN_SLOT`. Their wheel mapping is undocumented. If a slot read matches the selected weapon, that slot is logged. The partner is then given the same weapon, or the fallback, with `WEAPON::SET_CURRENT_PED_WEAPON` at attach point 0.
-
-`SET_CURRENT_PED_WEAPON` last argument: the implementation treats `1` as a special case. `0` and `4` both take the other path. This mod passes `4`, matching the VISE SDK and trainer. The custom-weapon example passes `0`.
-
-A weapon swap waits while either ped is threatened.
-
-## Robbery task
-
-`TASK::_STUFF_ROBBERY_ITEM_FOR_PED` (`0xA7EBF496566D6210`) is `h,i32,u32,i32,i32,h,h,u32,f32,b`. A static read of the `1.0.2.1` handler shows:
-
-- The second argument is a mode. Values above 2 abort the call.
-- The handle at argument 6 is resolved as an object. When that handle is set, the three integer arguments are unused by the object lookup.
-- The handle at argument 7 is resolved as a ped. A zero handle resolves to none.
-- A float below 0 skips the optional task field.
-
-The exe has no second caller that shows which mode the robbery scripts pass. The mod uses mode `0` unless `vise.storage` key `loot_task_mode` is `0`, `1`, or `2`.
-
-These stay uncalled:
-
-- `TASK::_STUFF_ROBBERY_ITEM_FROM_OBJECT` `0xD582B233A47DC5D1`
-- `SCRIPT::_SET_PED_ROBBERY_ITEM_TASK` `0x9666E63C9AF239FB`
-- `SCRIPT::_GET_NEAREST_ROBBERY_SITE` `0x9CC1940246AC4957`
-- `SCRIPT::_GET_ENTITY_ROBBERY_INFO` `0x42781B0042461BAD`
-
-Props are found with `OBJECT::GET_CLOSEST_OBJECT_OF_TYPE` (`v3,f32,u64,b,b->h`).
-
-## Props
-
-Live-confirmed, and active from the first tick:
-
-| Model | Hash |
+| Key | Action |
 | --- | --- |
-| `prop_am_com_cash_pile_used_02a` | `0x7B6FEE9FCA26241B` |
-| `prop_am_com_cash_pile_used_03a` | `0x12607DC663ABA62B` |
-| `prop_am_com_cash_pile_used_04a` | `0xA58F01EEDEA115E1` |
+| `F8` | Pause or resume robbery help |
+| `F7` | Show or hide the HUD |
 
-Catalog-only until a live robbery of that kind shows the player using them: other cash piles, clips, envelopes, rolls, cassettes, tills, the till scanner, `prop_am_chip_n_pin_01a`, jeweller cases `01f` and `01k`, bagged drugs, `prop_am_weed_bag_01a`, `prop_am_coke_bag_01a`, and `prop_am_coke_bale_01a`.
+Settings are in the Robbery Partner overlay window. They are stored in `vise.storage` and kept across a reload.
 
-During play the script logs each catalog model it finds near the player. A catalog hash joins the active set only after the player damages it, empties it, or a cash bundle of that hash leaves beside the player. Safes, lockboxes, alarms, and gun cases are logged and stay with the player.
+## Settings
 
-Plaintext scans of the exe and the archives found no further loot model names. Other jeweller case letters, smashed-glass models, and pawn displays have to come from that live log.
+| Key | Default | Description |
+| --- | --- | --- |
+| `enabled` | `true` | Master switch for robbery help |
+| `show_hud` | `true` | Overlay status card |
+| `mirror_weapons` | `true` | Match the player's weapon wheel at the trunk |
+| `loose_cash` | `true` | Pick up loose cash |
+| `loose_drugs` | `true` | Pick up loose drugs |
+| `loose_bags` | `true` | Pick up loose carry bags |
+| `loot_help` | `true` | Store help, including registers, cases, jewelry, gun cases, and vans |
+| `security_help` | `true` | CCTV, alarm, and safe help |
+| `stow_help` | `true` | Stow bags after the player stores a bag |
+| `vault_help` | `true` | Vault help, still requires vault-sticky-bombs |
+| `search_range` | `18` | Catalog search range, in meters |
+| `loose_range` | `8` | Loose pickup range, in meters |
+| `vault_range` | `12` | Vault search range, in meters |
+| `hostile_range` | `12` | Nearby hostile range, in meters |
+| `stow_range` | `4.5` | Distance to the vehicle for stow and trunk work, in meters |
+| `job_timeout` | `12` | Maximum length of one partner job, in seconds |
+| `loot_task_mode` | `0` | Robbery loot task mode, `0` to `2` |
+| `hud_x` | `24` | HUD left position |
+| `hud_y` | `24` | HUD top position |
 
-## Checks
+## Development
 
 ```powershell
-python "D:\GTA 6\sources\VISE\scripts\vise-manage.py" validate "D:\GTA 6\src\robbery-partner\robbery_partner.luau" --strict --repo "D:\GTA 6\sources\VISE"
-python "D:\GTA 6\sources\VISE\scripts\vise-manage.py" test "D:\GTA 6\src\robbery-partner" --repo "D:\GTA 6\sources\VISE"
+.\tools\build.ps1
 ```
 
-Offline tests cover loot that is visible before the player starts, a cash start that sends the partner to a different bundle, and a threat that cancels loot and the weapon swap.
+`tools\build.ps1` validates the script, runs the offline tests, and copies `robbery_partner.luau` to `..\..\builds\robbery-partner`.
 
-Live checks, only when wanted: a store robbery, a jewelry smash, a drug pickup, a weapon change, then a fight.
+## License
 
-## License and credits
-
-MIT. See [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md). No game files or game code are included.
+MIT. See [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).

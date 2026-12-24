@@ -1,0 +1,105 @@
+-- The partner matches the player weapon wheel at the vehicle trunk.
+local T = require("vise_test")
+
+local PLAYER = 11
+local PARTNER = 22
+local VEHICLE = 91
+local PISTOL = 0x7F0243FE
+local RIFLE = 0xD20C3144
+local UNARMED = 0xA2719263
+local PARTNER_INV = 3
+local TRUNK_INV = 9
+
+local function world()
+	T.fake("PLAYER::PLAYER_PED_ID", "h", PLAYER)
+	T.fake("PLAYER::_GET_PARTNER_PED", "h", PARTNER)
+	T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+	T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 10.0, 20.0, 30.0)
+	T.fake("ENTITY::IS_ENTITY_A_VEHICLE", "b", true)
+	T.fake("PED::IS_PED_SHOOTING", "b", false)
+	T.fake("PED::IS_PED_IN_MELEE_COMBAT", "b", false)
+	T.fake("PED::IS_PED_IN_COMBAT", "b", false)
+	T.fake("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "b", false)
+	T.fake("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "b", false)
+	T.fake("PED::IS_ANY_HOSTILE_PED_NEAR_POINT", "b", false)
+	T.fake("ENTITY::_IS_ENTITY_FULLY_LOOTED", "b", true)
+	T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ANY_PED", "b", false)
+	T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ANY_VEHICLE", "b", false)
+	T.fake("TASK::GET_IS_CARRIABLE_ENTITY", "b", false)
+	T.fake("WEAPON::HAS_PED_GOT_WEAPON", "b", false)
+	T.fake("WEAPON::GET_WEAPONTYPE_GROUP", "i32", 0)
+	T.fake("WEAPON::GET_PED_WEAPONTYPE_IN_SLOT", "u32", 0)
+	T.fake("WEAPON::GET_CURRENT_PED_WEAPON", "b", false)
+	T.fake("WEAPON::GET_PED_WEAPON_GUID_AT_ATTACH_POINT", "b", false)
+	T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 0)
+	T.fake("ENTITY::_GET_ENTITY_ATTACHED_AT_SLOT", "h", 0)
+	T.fake("PLAYER::GET_PLAYERS_LAST_VEHICLE", "h", VEHICLE)
+	T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 0)
+	T.fake("ENTITY::GET_ENTITY_MODEL", "u64", 0)
+	T.fake("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "i32", PARTNER_INV)
+	T.fake("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_VEHICLE", "i32", TRUNK_INV)
+	T.fake("INVENTORY::_INVENTORY_GET_INVENTORY_IS_VALID", "b", true)
+	T.fake("INVENTORY::_INVENTORY_FIND_GUID_AT_SLOT", "b", true)
+	T.fake_out_buf("INVENTORY::_INVENTORY_FIND_GUID_AT_SLOT", 3, "bytes", 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	T.fake("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", "b", true)
+	T.fake_out_buf("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", 5, "bytes", 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	T.fake("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM", "b", true)
+end
+
+local function wheels(player_weapon: number, partner_weapon: number)
+	-- The first two selected-weapon reads in the mirror are the player, then the partner.
+	T.fake_seq("WEAPON::GET_SELECTED_PED_WEAPON", "u32", { player_weapon, partner_weapon })
+end
+
+T.test("a missing wheel weapon comes out of the trunk", function()
+	T.reset()
+	T.reload("robbery_partner.luau")
+	world()
+	wheels(PISTOL, UNARMED)
+	T.wait(400)
+	T.assert_called("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM")
+	local calls = T.calls("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM", "h,buf:64,i32,buf:16,buf:16")
+	T.truthy(#calls >= 1)
+	T.equal(calls[1][1], PARTNER)
+	T.equal(calls[1][3], TRUNK_INV)
+	local params = calls[1][2]
+	T.equal(params[5], 2)
+	T.equal(params[0x34 + 1], 2)
+	T.assert_not_called("WEAPON::SET_CURRENT_PED_WEAPON")
+	T.logged("Robbery Partner: partner started a trunk loadout edit")
+end)
+
+T.test("an extra wheel weapon goes into the trunk", function()
+	T.reset()
+	T.reload("robbery_partner.luau")
+	world()
+	wheels(UNARMED, RIFLE)
+	T.wait(400)
+	local calls = T.calls("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM", "h,buf:64,i32,buf:16,buf:16")
+	T.truthy(#calls >= 1)
+	T.equal(calls[1][1], PARTNER)
+	T.equal(calls[1][3], PARTNER_INV)
+	T.assert_not_called("WEAPON::SET_CURRENT_PED_WEAPON")
+end)
+
+T.test("matching wheels draw the weapon the partner already has", function()
+	T.reset()
+	T.reload("robbery_partner.luau")
+	world()
+	T.fake("WEAPON::GET_SELECTED_PED_WEAPON", "u32", PISTOL)
+	T.fake("WEAPON::HAS_PED_GOT_WEAPON", "b", true)
+	T.wait(400)
+	T.assert_not_called("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM")
+	T.assert_not_called("WEAPON::SET_CURRENT_PED_WEAPON")
+end)
+
+T.test("a fight leaves the trunk loadout alone", function()
+	T.reset()
+	T.reload("robbery_partner.luau")
+	world()
+	wheels(PISTOL, UNARMED)
+	T.fake("PED::IS_PED_SHOOTING", "b", true)
+	T.wait(300)
+	T.assert_not_called("TASK::_TASK_VEHICLE_TRANSFER_INVENTORY_ITEM")
+	T.assert_not_called("WEAPON::SET_CURRENT_PED_WEAPON")
+end)
