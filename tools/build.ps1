@@ -6,6 +6,8 @@ $ViseRepo = Join-Path $ProjectRoot '..\..\sources\VISE'
 $Script = Join-Path $ProjectRoot 'robbery_partner.luau'
 $Out = Join-Path $ProjectRoot '..\..\builds\robbery-partner'
 
+python (Join-Path $PSScriptRoot 'check_script.py')
+if ($LASTEXITCODE -ne 0) { throw 'script check failed' }
 python $ViseManage validate $Script --strict --repo $ViseRepo
 if ($LASTEXITCODE -ne 0) { throw 'validate failed' }
 python $ViseManage test $ProjectRoot --repo $ViseRepo

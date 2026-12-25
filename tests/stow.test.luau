@@ -69,3 +69,21 @@ T.test("the partner stows a carried bag into the last vehicle", function()
 	T.logged("Robbery Partner: partner started stowing a bag in the vehicle")
 	T.assert_not_called("TASK::_STUFF_ROBBERY_ITEM_FOR_PED")
 end)
+
+T.test("the partner walks to the vehicle before stowing a bag", function()
+	world()
+	T.wait(80)
+	T.fake("ENTITY::_GET_ENTITY_ATTACHED_AT_SLOT", "h", 0)
+	T.wait(80)
+	T.logged("Robbery Partner: player stowed a bag by the open boot")
+	T.fake("ENTITY::_GET_ENTITY_ATTACHED_AT_SLOT", "h", BAG)
+	local near = { x = 10.0, y = 20.0, z = 30.0 }
+	local far = { x = 10.0, y = 20.0, z = 40.0 }
+	-- The stow tick reads the partner, then the vehicle, as its fourth and fifth coords.
+	T.fake_seq("ENTITY::GET_ENTITY_COORDS", "v3", { near, near, near, near, far, near })
+	vise.wait(0)
+	T.assert_called("TASK::TASK_GO_TO_ENTITY")
+	local calls = T.calls("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32")
+	T.equal(calls[1][1], PARTNER)
+	T.equal(calls[1][2], VEHICLE)
+end)

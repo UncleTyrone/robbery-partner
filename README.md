@@ -8,7 +8,7 @@ Vault bomb help runs only when [vault-sticky-bombs](https://github.com/YeokiNoew
 
 ## Behavior
 
-The partner works on one job at a time. Seeing loot is not enough to start store or security work. Loose cash, loose drugs, and loose carry bags are picked up by proximity. The item the player is using stays with the player. Combat, shooting, melee, a recent hit, or a nearby hostile cancels the partner's current help and leaves defense to the game.
+The partner works on one job at a time. Seeing loot is not enough to start store or security work. Loose cash, loose drugs, and loose carry bags are picked up by proximity. The item the player is using stays with the player. Combat, shooting, melee, a recent hit, or a nearby hostile cancels the partner's current help and leaves defense to the game. Help pauses while the player or the partner is in a vehicle, or still entering one, and the HUD says `in a vehicle` until both are back on foot.
 
 | Player action | Partner action |
 | --- | --- |
@@ -51,7 +51,7 @@ The script is a single file. It does not need `scripts\lib`.
 
 Press Insert, open Extensions & Custom Menus, and choose Robbery Partner. The same settings are in the Robbery Partner overlay window on the right side of the screen. They are stored in `vise.storage` and kept across a reload.
 
-The script writes its own lines to `vise.log`. Each line starts with `Robbery Partner:`. A yield line names the check that stopped help.
+The script writes its own lines to `vise.log`. Each line starts with `Robbery Partner:`. A yield line names the check that stopped help. `in a vehicle` means help is paused for a vehicle, and the next status line replaces it after both are on foot.
 
 ## Settings
 

@@ -8,6 +8,9 @@
 -- checked with vise.native.handle_valid.
 
 local UNARMED = 0xA2719263
+-- GET_CURRENT_PED_WEAPON attach 0 reports this with empty hands on 1.0.2.1.
+-- GET_SELECTED_PED_WEAPON can return 0 for the same empty hands.
+local UNARMED_HANDS = 0x5595784F
 local STICKY_WEAPON = 0x25EAE03C
 local STICKY_AMMO = 0xF84B15C2
 local CARRY_CONFIG = 0xF381087C
@@ -542,8 +545,29 @@ local function model_matches(handle: any, hash: string): boolean
 	return same_hash(model, hash)
 end
 
+local function is_unarmed(hash: number?): boolean
+	return hash == nil or hash == 0 or hash == UNARMED or hash == UNARMED_HANDS
+end
+
+local function current_at(ped: any, attach: number): number?
+	local out = buffer.create(4)
+	local ok, read = native("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", ped, out, attach, false)
+	if ok and read == true then
+		return buffer.readu32(out, 0)
+	end
+	return nil
+end
+
 local function selected_weapon(ped: any): number?
 	local ok, hash = native("WEAPON::GET_SELECTED_PED_WEAPON", "h->u32", ped)
+	if ok and type(hash) == "number" and hash ~= 0 then
+		return hash
+	end
+	-- Live reads have returned 0 while the hand attach point still held the weapon.
+	local held = current_at(ped, 0)
+	if held ~= nil then
+		return held
+	end
 	if ok and type(hash) == "number" then
 		return hash
 	end
@@ -568,15 +592,6 @@ local function category_of(weapon: number): string?
 		if entry.key == weapon then
 			return entry.category
 		end
-	end
-	return nil
-end
-
-local function current_at(ped: any, attach: number): number?
-	local out = buffer.create(4)
-	local ok, read = native("WEAPON::GET_CURRENT_PED_WEAPON", "h,buf,i32,b->b", ped, out, attach, false)
-	if ok and read == true then
-		return buffer.readu32(out, 0)
 	end
 	return nil
 end
@@ -926,7 +941,7 @@ local function wheel_of(ped: any): { WheelGun }
 	local guns: { WheelGun } = {}
 	local seen: { [number]: boolean } = {}
 	local function add(hash: number?, guid: buffer?)
-		if hash == nil or hash == 0 or hash == UNARMED or seen[hash] then
+		if is_unarmed(hash) or seen[hash :: number] then
 			return
 		end
 		seen[hash] = true
@@ -999,10 +1014,11 @@ local function draw_owned_weapon(player: any, partner: any): boolean
 	if weapon == nil then
 		return false
 	end
-	if weapon == UNARMED then
-		if selected_weapon(partner) == UNARMED then
+	if is_unarmed(weapon) then
+		if is_unarmed(selected_weapon(partner)) then
 			return false
 		end
+		weapon = UNARMED_HANDS
 	elseif not owns_weapon(partner, weapon) or selected_weapon(partner) == weapon then
 		return false
 	end
@@ -1022,6 +1038,11 @@ local function draw_owned_weapon(player: any, partner: any): boolean
 	hud_icon = "weapon"
 	hud_detail = string.format("weapon 0x%X", weapon)
 	return true
+end
+
+local function walk_to_entity(partner: any, target: any)
+	native("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", partner, target, 8000, 2.0, 1.0)
+	our_task = true
 end
 
 local function mirror_weapon(player: any, partner: any): boolean
@@ -1477,11 +1498,6 @@ local function issue_bag(partner: any, bag: any)
 	hud_icon = "bag"
 	hud_detail = "carry bag"
 	vise.log("Robbery Partner: partner picking up a loose carry bag")
-end
-
-local function walk_to_entity(partner: any, target: any)
-	native("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", partner, target, 8000, 2.0, 1.0)
-	our_task = true
 end
 
 local function refresh_job(partner: any)
@@ -2098,6 +2114,9 @@ local function help_jobs(player: any, partner: any)
 		return
 	end
 	if in_vehicle(partner) or in_vehicle(player) then
+		state = "idle"
+		hud_state = state
+		hud_icon = "idle"
 		hud_detail = "in a vehicle"
 		return
 	end
@@ -2345,7 +2364,7 @@ if vise.menu ~= nil and vise.menu.poll_cmd ~= nil then
 	end
 end
 
-vise.on_tick(function(dt: number)
+local function tick_body(dt: number)
 	if not logged_first_tick then
 		logged_first_tick = true
 		if vise.native.available() then
@@ -2499,6 +2518,21 @@ vise.on_tick(function(dt: number)
 		end
 	end
 	report_status(hud_state .. ": " .. hud_detail, dt)
+end
+
+vise.on_tick(function(dt: number)
+	local ok, err = pcall(tick_body, dt)
+	if not ok then
+		local message = tostring(err)
+		state = "idle"
+		hud_state = state
+		hud_icon = "idle"
+		hud_detail = "tick error"
+		if last_status ~= "tick error: " .. message then
+			vise.log("Robbery Partner: tick error " .. message)
+		end
+		report_status("tick error: " .. message, dt)
+	end
 end)
 
 vise.ui.on_menu(function()
