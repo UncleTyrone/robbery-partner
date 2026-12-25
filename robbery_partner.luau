@@ -307,6 +307,11 @@ local scanned_once = false
 local overlay_logged = false
 local icons_ready = false
 local icon_canvases: { [string]: number } = {}
+local last_status = ""
+local status_age = 0.0
+local last_player_health: number? = nil
+local last_partner_health: number? = nil
+local hurt_left = 0.0
 local hud_follow_right = true
 local menu_dirty = true
 local menu_last_raw: string? = nil
@@ -731,40 +736,87 @@ local function finish_job()
 	job_age = 0
 end
 
-local function ped_threatened(ped: any, other: any): boolean
-	if not valid(ped) then
-		return false
+local function flag_text(ok: boolean, value: any): string
+	if not ok then
+		return "err"
 	end
-	local ok_shoot, shooting = native("PED::IS_PED_SHOOTING", "h->b", ped)
-	if ok_shoot and shooting == true then
-		return true
+	if value == true then
+		return "1"
 	end
-	local ok_melee, melee = native("PED::IS_PED_IN_MELEE_COMBAT", "h->b", ped)
-	if ok_melee and melee == true then
-		return true
-	end
-	if valid(other) then
-		local ok_combat, fighting = native("PED::IS_PED_IN_COMBAT", "h,h->b", ped, other)
-		if ok_combat and fighting == true then
-			return true
-		end
-	end
-	local ok_hurt, hurt = native("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", ped)
-	if ok_hurt and hurt == true then
-		return true
-	end
-	local x, y, z = coords(ped)
-	if x ~= nil and y ~= nil and z ~= nil then
-		local ok_near, hostile = native("PED::IS_ANY_HOSTILE_PED_NEAR_POINT", "h,v3,f32->b", ped, x, y, z, HOSTILE_RANGE)
-		if ok_near and hostile == true then
-			return true
-		end
-	end
-	return false
+	return "0"
 end
 
-local function threatened(player: any, partner: any): boolean
-	return ped_threatened(player, partner) or ped_threatened(partner, player)
+local function read_health(ped: any): number?
+	local ok, health = native("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped)
+	if ok and type(health) == "number" then
+		return health
+	end
+	return nil
+end
+
+-- HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED stays set until the game clears it, so a
+-- past hit is logged and a health drop is what counts as a recent hit.
+local function threat_snapshot(ped: any, other: any, who: string): (string?, string)
+	if not valid(ped) then
+		return nil, who .. " missing"
+	end
+	local ok_shoot, shooting = native("PED::IS_PED_SHOOTING", "h->b", ped)
+	local ok_melee, melee = native("PED::IS_PED_IN_MELEE_COMBAT", "h->b", ped)
+	local ok_combat, fighting = false, false
+	if valid(other) then
+		ok_combat, fighting = native("PED::IS_PED_IN_COMBAT", "h,h->b", ped, other)
+	end
+	local ok_hurt, hurt = native("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "h->b", ped)
+	local hostile = false
+	local ok_near = false
+	local x, y, z = coords(ped)
+	if x ~= nil and y ~= nil and z ~= nil then
+		ok_near, hostile = native("PED::IS_ANY_HOSTILE_PED_NEAR_POINT", "h,v3,f32->b", ped, x, y, z, HOSTILE_RANGE)
+	end
+	local reason: string? = nil
+	if ok_shoot and shooting == true then
+		reason = who .. " shooting"
+	elseif ok_melee and melee == true then
+		reason = who .. " melee"
+	elseif ok_combat and fighting == true then
+		reason = who .. " in combat"
+	elseif ok_near and hostile == true then
+		reason = who .. " hostile nearby"
+	end
+	local detail = string.format(
+		"%s shoot=%s melee=%s combat=%s hit=%s hostile=%s",
+		who,
+		flag_text(ok_shoot, shooting),
+		flag_text(ok_melee, melee),
+		flag_text(ok_combat, fighting),
+		flag_text(ok_hurt, hurt),
+		flag_text(ok_near, hostile)
+	)
+	return reason, detail
+end
+
+local function threatened(player: any, partner: any): (string?, string)
+	local player_reason, player_detail = threat_snapshot(player, partner, "player")
+	local partner_reason, partner_detail = threat_snapshot(partner, player, "partner")
+	local reason = player_reason or partner_reason
+	if reason == nil and hurt_left > 0 then
+		reason = "recent hit"
+	end
+	return reason, player_detail .. "; " .. partner_detail
+end
+
+local function report_status(message: string, dt: number)
+	status_age += dt
+	if message == last_status and status_age < 5 then
+		return
+	end
+	status_age = 0
+	last_status = message
+	local line = "Robbery Partner: " .. message
+	if #line > 256 then
+		line = string.sub(line, 1, 256)
+	end
+	vise.log(line)
 end
 
 local function log_weapon_read(player: any, partner: any, weapon: number)
@@ -2331,6 +2383,7 @@ vise.on_tick(function(dt: number)
 		hud_state = state
 		hud_icon = "idle"
 		hud_detail = "offline"
+		report_status("offline", dt)
 		return
 	end
 
@@ -2343,7 +2396,26 @@ vise.on_tick(function(dt: number)
 		hud_state = state
 		hud_icon = "idle"
 		hud_detail = "no partner"
+		report_status("no partner", dt)
 		return
+	end
+
+	local player_health = read_health(player)
+	local partner_health = read_health(partner)
+	if player_health ~= nil and last_player_health ~= nil and player_health < last_player_health then
+		hurt_left = 2.0
+	end
+	if partner_health ~= nil and last_partner_health ~= nil and partner_health < last_partner_health then
+		hurt_left = 2.0
+	end
+	if player_health ~= nil then
+		last_player_health = player_health
+	end
+	if partner_health ~= nil then
+		last_partner_health = partner_health
+	end
+	if hurt_left > 0 then
+		hurt_left -= dt
 	end
 
 	if not cfg.enabled then
@@ -2352,15 +2424,18 @@ vise.on_tick(function(dt: number)
 		hud_icon = "paused"
 		hud_detail = "paused  F8 resumes"
 		clear_our_task(partner)
+		report_status("paused", dt)
 		return
 	end
 
-	if threatened(player, partner) then
+	local threat_reason, threat_detail = threatened(player, partner)
+	if threat_reason ~= nil then
 		state = "yielding"
 		hud_state = state
 		hud_icon = "yielding"
-		hud_detail = "yielded to combat"
+		hud_detail = "yielded: " .. threat_reason
 		clear_our_task(partner)
+		report_status("yielding: " .. threat_reason .. "; " .. threat_detail, dt)
 		return
 	end
 
@@ -2394,14 +2469,17 @@ vise.on_tick(function(dt: number)
 	end
 
 	if help_stow(player, partner) then
+		report_status(hud_state .. ": " .. hud_detail, dt)
 		return
 	end
 
 	if px ~= nil and py ~= nil and pz ~= nil and help_vault(player, partner, px, py, pz) then
+		report_status(hud_state .. ": " .. hud_detail, dt)
 		return
 	end
 
 	if px ~= nil and py ~= nil and pz ~= nil and help_van(player, partner, px, py, pz) then
+		report_status(hud_state .. ": " .. hud_detail, dt)
 		return
 	end
 
@@ -2420,6 +2498,7 @@ vise.on_tick(function(dt: number)
 			hud_detail = "watching"
 		end
 	end
+	report_status(hud_state .. ": " .. hud_detail, dt)
 end)
 
 vise.ui.on_menu(function()

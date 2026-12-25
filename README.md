@@ -51,6 +51,8 @@ The script is a single file. It does not need `scripts\lib`.
 
 Press Insert, open Extensions & Custom Menus, and choose Robbery Partner. The same settings are in the Robbery Partner overlay window on the right side of the screen. They are stored in `vise.storage` and kept across a reload.
 
+The script writes its own lines to `vise.log`. Each line starts with `Robbery Partner:`. A yield line names the check that stopped help.
+
 ## Settings
 
 | Key | Default | Description |

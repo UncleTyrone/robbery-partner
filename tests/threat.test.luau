@@ -1,0 +1,58 @@
+-- A leftover damage flag is not combat. A health drop is a recent hit.
+local T = require("vise_test")
+
+local PLAYER = 11
+local PARTNER = 22
+local CASH = 31
+
+local function world()
+	T.fake("PLAYER::PLAYER_PED_ID", "h", PLAYER)
+	T.fake("PLAYER::_GET_PARTNER_PED", "h", PARTNER)
+	T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
+	T.fake("ENTITY::GET_ENTITY_COORDS", "v3", 10.0, 20.0, 30.0)
+	T.fake("ENTITY::GET_ENTITY_HEALTH", "i32", 200)
+	T.fake("PED::IS_PED_SHOOTING", "b", false)
+	T.fake("PED::IS_PED_IN_MELEE_COMBAT", "b", false)
+	T.fake("PED::IS_PED_IN_COMBAT", "b", false)
+	T.fake("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "b", false)
+	T.fake("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY", "b", false)
+	T.fake("PED::IS_ANY_HOSTILE_PED_NEAR_POINT", "b", false)
+	T.fake("ENTITY::_IS_ENTITY_FULLY_LOOTED", "b", false)
+	T.fake("ENTITY::IS_ENTITY_ATTACHED_TO_ANY_PED", "b", false)
+	T.fake("WEAPON::GET_SELECTED_PED_WEAPON", "u32", 0xA2719263)
+	T.fake("WEAPON::HAS_PED_GOT_WEAPON", "b", false)
+	T.fake("WEAPON::GET_WEAPONTYPE_GROUP", "i32", 0)
+	T.fake("WEAPON::GET_CURRENT_PED_WEAPON", "b", false)
+	T.fake("PED::GET_VEHICLE_PED_IS_USING", "h", 0)
+	T.fake("ENTITY::_GET_ENTITY_ATTACHED_AT_SLOT", "h", 0)
+	T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", CASH)
+	T.fake("ENTITY::GET_ENTITY_MODEL", "u64", 0)
+	T.fake("TASK::GET_IS_CARRIABLE_ENTITY", "b", false)
+end
+
+T.test("a leftover damage flag does not stop loose cash", function()
+	world()
+	T.fake("ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ANY_PED", "b", true)
+	T.wait(400)
+	T.assert_called("TASK::_STUFF_ROBBERY_ITEM_FOR_PED")
+	T.equal(T.log_count("Robbery Partner: yielding"), 0)
+end)
+
+T.test("a health drop logs the yield and stops help", function()
+	world()
+	T.wait(200)
+	T.fake("ENTITY::GET_ENTITY_HEALTH", "i32", 140)
+	T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 0)
+	local before = T.call_count("TASK::_STUFF_ROBBERY_ITEM_FOR_PED")
+	T.wait(200)
+	T.logged("Robbery Partner: yielding: recent hit")
+	T.equal(T.call_count("TASK::_STUFF_ROBBERY_ITEM_FOR_PED"), before)
+end)
+
+T.test("a hostile nearby logs which check yielded", function()
+	world()
+	T.fake("PED::IS_ANY_HOSTILE_PED_NEAR_POINT", "b", true)
+	T.fake("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "h", 0)
+	T.wait(300)
+	T.logged("Robbery Partner: yielding: player hostile nearby")
+end)
