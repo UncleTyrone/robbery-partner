@@ -795,9 +795,8 @@ local function threat_snapshot(ped: any, other: any, who: string): (string?, str
 		reason = who .. " melee"
 	elseif ok_combat and fighting == true then
 		reason = who .. " in combat"
-	elseif ok_near and hostile == true then
-		reason = who .. " hostile nearby"
 	end
+	-- A hostile nearby stays in the status log. The partner's own AI handles that defense.
 	local detail = string.format(
 		"%s shoot=%s melee=%s combat=%s hit=%s hostile=%s",
 		who,
@@ -2227,7 +2226,7 @@ local function menu_json(): string
 		menu_action("cycle_search", string.format("Search range: %.0f m", cfg.search_range), "Cycle the catalog search range."),
 		menu_action("cycle_loose", string.format("Loose pickup range: %.0f m", cfg.loose_range), "Cycle the loose pickup range."),
 		menu_action("cycle_vault", string.format("Vault range: %.0f m", cfg.vault_range), "Cycle the vault search range."),
-		menu_action("cycle_hostile", string.format("Hostile range: %.0f m", cfg.hostile_range), "Cycle the nearby hostile range."),
+		menu_action("cycle_hostile", string.format("Hostile range: %.0f m", cfg.hostile_range), "Cycle the hostile range used in the status log."),
 		menu_action("cycle_stow", string.format("Stow range: %.1f m", cfg.stow_range), "Cycle the vehicle stow range."),
 		menu_action("cycle_timeout", string.format("Job timeout: %.0f s", cfg.job_timeout), "Cycle the partner job timeout."),
 		menu_action("cycle_mode", "Loot task mode: " .. tostring(mode), "Cycle robbery loot task mode, 0 to 2."),

@@ -8,7 +8,7 @@ Vault bomb help runs only when [vault-sticky-bombs](https://github.com/YeokiNoew
 
 ## Behavior
 
-The partner works on one job at a time. Seeing loot is not enough to start store or security work. Loose cash, loose drugs, and loose carry bags are picked up by proximity. The item the player is using stays with the player. Combat, shooting, melee, a recent hit, or a nearby hostile cancels the partner's current help and leaves defense to the game. Help pauses while the player or the partner is in a vehicle, or still entering one, and the HUD says `in a vehicle` until both are back on foot.
+The partner works on one job at a time. Seeing loot is not enough to start store or security work. Loose cash, loose drugs, and loose carry bags are picked up by proximity. The item the player is using stays with the player. Shooting, melee, combat, or a recent hit cancels the partner's current help and leaves defense to the game. A hostile nearby does not stop help. The partner's own AI handles that defense. Help pauses while the player or the partner is in a vehicle, or still entering one, and the HUD says `in a vehicle` until both are back on foot.
 
 | Player action | Partner action |
 | --- | --- |
@@ -70,7 +70,7 @@ The script writes its own lines to `vise.log`. Each line starts with `Robbery Pa
 | `search_range` | `18` | Catalog search range, in meters |
 | `loose_range` | `8` | Loose pickup range, in meters |
 | `vault_range` | `12` | Vault search range, in meters |
-| `hostile_range` | `12` | Nearby hostile range, in meters |
+| `hostile_range` | `12` | Nearby hostile range used in the status log, in meters |
 | `stow_range` | `4.5` | Distance to the vehicle for stow and trunk work, in meters |
 | `job_timeout` | `12` | Maximum length of one partner job, in seconds |
 | `loot_task_mode` | `0` | Robbery loot task mode, `0` to `2` |
